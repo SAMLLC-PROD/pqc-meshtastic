@@ -26,8 +26,24 @@ bits keep working when the link is degraded but sync still holds? The auth desig
 options); `research/split/S1-S7` is the split-path study. `tools/airtime.py` and `tools/split.py` reproduce the
 numbers.
 
-**Status:** paper research done; no firmware yet. Next: a host-side protocol simulator, then bench measurements on
+**Status:** paper research and a host simulator done; no firmware yet. Next: bench measurements on
 2× XIAO ESP32-S3 + 1× XIAO nRF52840 with Wio-SX1262.
+
+## Simulator (V0) and corrections to the paper
+
+`sim/` is a host-side Python simulator of the whole design (TESLA chain, ML-DSA-87 epoch anchor, Reed-Solomon
+pieces, time bound, lossy multi-hop channel, attacks). Results: `research/SIM-V0-REPORT.md`. Run:
+`python3 -m venv .venv && .venv/bin/pip install -r sim/requirements.txt && .venv/bin/python -m pytest sim/tests`
+(32 tests; real ML-DSA-87 via pqcrypto; without it a clearly labelled stub is used and one test fails on purpose).
+
+It confirms the paper's main numbers (33 B per packet, ~70 s verify on LONG_FAST / ~17 s on SHORT_TURBO at 3 hops,
+0.08% airtime per epoch, forged pieces cause denial only, clock push-back rejected) and corrects four points:
+1. **Size d with a clock bound of about 5 s, not 1 s.** With 1 s, LONG_FAST at 2 hops verifies nothing (safe, but useless).
+2. **Mesh-only time sync fails 3 hops from the hub** (round trip ~30 s > what d = 6 absorbs): nodes that far need a
+   time source within 1 hop (neighbour or GNSS) or a larger d.
+3. **Holdover bound is δ0 + 2ρ·elapsed**, not δ0 + ρ·elapsed; re-sync about hourly on fast presets.
+4. **Bursty loss needs about twice the pieces** of independent loss (99.99% at p = 0.9: 70 vs 33 with mean burst 5).
+The `research/` packs are unchanged; read them with these corrections.
 
 Notes: this public copy omits some internal working notes; references to `_research-hw-and-test.md` and
 `packets/...` point to those and are not included. Claims are marked confirmed (with primary-source links) or

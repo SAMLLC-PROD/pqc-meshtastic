@@ -1,0 +1,3 @@
+numpy>=1.26
+pqcrypto>=1.0      # real ML-DSA-87 (Backbone Technologies); without it sim/mldsa.py falls back to a marked stub
+pytest>=8
