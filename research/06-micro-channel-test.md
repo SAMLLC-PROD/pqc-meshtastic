@@ -42,7 +42,7 @@ Fields that **cannot** carry bits: `MeshPacket.priority` is "internal - not sent
 
 One 8-bit control word, sent by A (the "commander") (design, inference):
 
-| Bits | Meaning | Brownout use (VERDICT §1 list) |
+| Bits | Meaning | Brownout use |
 |---|---|---|
 | 2 | mode command: hold / step to a slower preset / step to a faster preset / switch path | path or mode switch |
 | 1 | "I hear you" ack of the last word from the far end | acknowledgement |
@@ -144,7 +144,7 @@ threshold 0.1–0.25 dB off made earlier simulation work's detectors blind or al
 
 | Outcome | What it means for the line (inference) |
 |---|---|
-| Brownout window ≥ 2 dB wide (header/sync detected, payload lost) | Real hardware has a "locked but degraded" band. R4-style sync-borne bits have room to work. First measured data point for CLIFF-NOTES item 14. |
+| Brownout window ≥ 2 dB wide (header/sync detected, payload lost) | Real hardware has a "locked but degraded" band. R4-style sync-borne bits have room to work. First measured data point for the brownout question. |
 | Window ≈ 0 dB (detection and decoding fail together) | The micro channel dies with the trunk, as the earlier review expected. On LoRa, payload-layer redundancy (R1–R3) is all there is. |
 | R1/R3 survival near the independent formula | Per-packet losses are near independent at that SNR; cheap repetition buys the brownout tier. |
 | R1/R3 well below the formula, long loss bursts | Losses are bursty; redundancy must be spread in time wider than the burst length, as earlier simulation work found for burst-aware baselines. |
