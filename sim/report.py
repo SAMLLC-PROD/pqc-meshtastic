@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from . import attacks, channel as ch, experiments as ex, mldsa
+from . import attacks, channel as ch, experiments as ex, mldsa, opcodes as oc
 from .params import ANCHOR_TOTAL, EPOCH, K_PIECES, PIECE_DATA, PIECE_HDR
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
@@ -106,6 +106,17 @@ def main():
     att = attacks.all_rows(kp)
     fp = attacks.forged_pieces(n=33, forged_counts=range(0, 14), trials=8, keypair=kp)
 
+    # ---------------------------------------------------------------- 7 opcodes (OPCODES-V0)
+    bo_loss = []
+    for kind, gaps in (("bernoulli", (1,)), ("ge", (1, 10))):
+        for loss in (0.1, 0.3, 0.5, 0.7):
+            for reps in (1, 2, 3, 5, 8):
+                for gap in gaps:
+                    bo_loss.append(ex.brownout_delivery(loss, reps, kind, trials=200_000, gap=gap,
+                                                        seed=int(loss * 100) + reps))
+    bo_air = {p: ex.brownout_delivery(0.0, 1, "bernoulli", trials=10, preset=p) for p in ("LONG_FAST", "SHORT_TURBO")}
+    bo_ber = [ex.brownout_ber(b, r, trials=100_000, seed=r) for b in (1e-3, 1e-2, 3e-2, 5e-2, 0.1) for r in (1, 3)]
+
     # ================================================================ write
     w("# SIM-V0-REPORT: host simulation of split-path PQ authentication")
     w()
@@ -149,6 +160,14 @@ def main():
       f"leaves. Over 3 hops it is {sync_lf3[2]:.0f} s median, above the cap, so a receiver 3 hops from the hub "
       "cannot use d = 6 with a mesh-only sync. It needs a 1-hop time source (a neighbour or GNSS), or a larger d. "
       "S2 counts the round-trip time in δ, but its d = 6 recommendation assumes δ ≤ 1 s.")
+    ge3 = [r for r in bo_loss if r["kind"] == "ge" and r["loss"] == 0.3 and r["reps"] == 3]
+    w(f"- **Opcodes (§7).** On stock firmware a 5-bit brownout opcode and the same intent as ASCII text are lost "
+      f"together, packet by packet, so they deliver alike; the brownout word costs "
+      f"{bo_air['LONG_FAST']['brownout_airtime'] * 1e3:.0f} ms of LONG_FAST per copy riding in traffic against "
+      f"{bo_air['LONG_FAST']['ascii_airtime'] * 1e3:.0f} ms for a text packet. Under bursty loss, 3 copies in "
+      f"back-to-back packets deliver {[r for r in ge3 if r['gap'] == 1][0]['brownout']:.3f} at 30% loss; spaced 10 "
+      f"packets apart, {[r for r in ge3 if r['gap'] == 10][0]['brownout']:.3f}. Golay only helps on firmware that "
+      "keeps CRC-failed frames.")
     w()
 
     w("## 1. What is simulated")
@@ -335,7 +354,64 @@ def main():
     w("| Replay | dropped (S1 §3.3) | duplicate in window, unsafe after disclosure, stale anchor refused | yes |")
     w(f"| Nonce sync gives a usable δ | \"δ ≈ round-trip\"; d = 6 assumes δ ≤ 1 s | 1 hop LONG_FAST: {sync_lf1[2]:.1f} s; 3 hops: {sync_lf3[2]:.0f} s > cap | **partly**: needs a 1-hop source |")
     w()
-    w("## 7. Limits")
+    w("## 7. Opcodes: brownout tier vs normal-tier ASCII (OPCODES-V0)")
+    w()
+    text = ex._intent_text()
+    w(f"Spec: `research/OPCODES-V0.md`; code: `sim/opcodes.py`. The intent is \"battery?\" + \"I need a time "
+      f"sync\" (`{' '.join(ex.BROWNOUT_INTENT)}`): one brownout word (2 × 5-bit codes + 2-bit sequence, Golay(24,12), "
+      f"3 B) or the normal-tier text `{text}` ({len(text)} characters, {oc.text_frame_bytes(text)} B frame). One hop; "
+      "a copy is sent R times, one every `gap` packet slots. GE = Gilbert-Elliott, mean burst 5 packets.")
+    w()
+    w("### 7.1 Stock firmware: per-packet loss")
+    w()
+    w("A packet arrives whole or is dropped at the CRC (S4 §3), so the Golay word and the text are lost with the "
+      "packet that carries them: delivery is the same for both, P(at least one of R copies arrives). The "
+      "independent-loss formula is 1 − loss^R.")
+    w()
+    w("| loss | kind | gap | " + " | ".join(f"R = {r}" for r in (1, 2, 3, 5, 8)) + " |")
+    w("|---|---|---|" + "---|" * 5)
+    keys = sorted({(r["loss"], r["kind"], r["gap"]) for r in bo_loss}, key=lambda k: (k[1] != "bernoulli", k[0], k[2]))
+    for loss, kind, gap in keys:
+        cells = []
+        for reps in (1, 2, 3, 5, 8):
+            r = [x for x in bo_loss if (x["loss"], x["kind"], x["gap"], x["reps"]) == (loss, kind, gap, reps)][0]
+            cells.append(f"{r['brownout']:.4f}" + (f" ({r['analytic_independent']:.4f})" if kind == "bernoulli" else ""))
+        w(f"| {loss:g} | {kind} | {gap} | " + " | ".join(cells) + " |")
+    w()
+    w("Airtime per copy (independent of loss):")
+    w()
+    w("| Preset | brownout word riding in a packet already sent (+3 B, mean over 0–150 B payloads) | brownout word "
+      "alone (27 B frame) | normal-tier text (own packet) |")
+    w("|---|---|---|---|")
+    for p, r in bo_air.items():
+        w(f"| {p} | {r['brownout_airtime'] * 1e3:.1f} ms | {r['brownout_alone_airtime'] * 1e3:.1f} ms | "
+          f"{r['ascii_airtime'] * 1e3:.1f} ms |")
+    w()
+    w("Reading it: repetition buys the brownout tier only if the copies are spread wider than a fade. Back-to-back "
+      "copies inside a GE burst are lost together and fall well short of 1 − loss^R; spaced 10 packets apart they "
+      "reach the independent figure. Riding in traffic is about 20 times cheaper than a text packet per copy, "
+      "but needs traffic to ride on. When the link carries none, a 27 B brownout frame is still cheaper than the "
+      "text, by the 9 characters of framing and opcode text.")
+    w()
+    w("### 7.2 Custom firmware that keeps CRC-failed frames: bit errors")
+    w()
+    w("The brownout regime proper: sync held, payload bits damaged, iid at bit error rate BER (an assumption; LoRa "
+      "errors come in symbol-sized bursts, so a real design interleaves). Brownout: the first copy that "
+      "Golay-decodes to an assigned word is taken. Text: a copy counts only if every bit is right (its CRC-16 drops "
+      "it otherwise). 100,000 trials.")
+    w()
+    w("| BER | R | brownout correct | brownout wrong (miscorrected) | text correct |")
+    w("|---|---|---|---|---|")
+    for r in bo_ber:
+        w(f"| {r['ber']:g} | {r['reps']} | {r['brownout']:.5f} | {r['brownout_wrong']:.5f} | {r['ascii']:.5f} |")
+    w()
+    w("Reading it: Golay(24,12) keeps the word through BER 1e-2 where a 96-bit text gets through less than half the "
+      "time. From about 3% BER the decoder starts to accept wrong words (≥ 5 errors in 24 bits). That is why the "
+      "brownout set holds only requests and status: a wrong word can cause a spurious reply, never an action. "
+      "Requiring two copies to agree trades delivery for a lower wrong rate (not simulated here). On stock firmware "
+      "this table does not apply: the frame never reaches the application.")
+    w()
+    w("## 8. Limits")
     w()
     w("- The channel is an idle line of nodes. No collisions, no contention from other traffic, no SNR-weighted "
       "contention window. Real L under load is larger: measure it on the bench (SUMMARY prototype step 2).")
@@ -344,7 +420,7 @@ def main():
     w("- The KEM handshake is not run. The nonce sync takes its 48 B session key as given.")
     w(f"- ML-DSA-87 is real ({mldsa.BACKEND}). Its timing on an nRF52840 is not simulated.")
     w()
-    w("## 8. Reproduce")
+    w("## 9. Reproduce")
     w()
     w("```")
     w("python3 -m venv .venv && .venv/bin/pip install -r sim/requirements.txt")

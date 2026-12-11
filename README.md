@@ -34,7 +34,7 @@ numbers.
 `sim/` is a host-side Python simulator of the whole design (TESLA chain, ML-DSA-87 epoch anchor, Reed-Solomon
 pieces, time bound, lossy multi-hop channel, attacks). Results: `research/SIM-V0-REPORT.md`. Run:
 `python3 -m venv .venv && .venv/bin/pip install -r sim/requirements.txt && .venv/bin/python -m pytest sim/tests`
-(32 tests; real ML-DSA-87 via pqcrypto; without it a clearly labelled stub is used and one test fails on purpose).
+(72 tests; real ML-DSA-87 via pqcrypto; without it a clearly labelled stub is used and one test fails on purpose).
 
 It confirms the paper's main numbers (33 B per packet, ~70 s verify on LONG_FAST / ~17 s on SHORT_TURBO at 3 hops,
 0.08% airtime per epoch, forged pieces cause denial only, clock push-back rejected) and corrects four points:
@@ -44,6 +44,15 @@ It confirms the paper's main numbers (33 B per packet, ~70 s verify on LONG_FAST
 3. **Holdover bound is δ0 + 2ρ·elapsed**, not δ0 + ρ·elapsed; re-sync about hourly on fast presets.
 4. **Bursty loss needs about twice the pieces** of independent loss (99.99% at p = 0.9: 70 vs 33 with mean burst 5).
 The `research/` packs are unchanged; read them with these corrections.
+
+## Opcode language (V0)
+
+`research/OPCODES-V0.md` + `sim/opcodes.py`: a short, published ASCII opcode language for mesh messages (readable
+`0:` version mark, CRC, TESLA tag on action opcodes) and a 5-bit "brownout" tier of 32 of the same opcodes, Golay(24,12)
+coded, meant to fill the micro channel. Results in `research/SIM-V0-REPORT.md` §7. Finding: on stock firmware the
+brownout tier is delivered as ASCII anyway, using ~23× less airtime when it rides in existing traffic; bursty loss needs
+copies spread in time. The brownout set carries only requests and status, so a miscorrected word can cause a spurious
+reply, never an action. The table is published so the meaning is open to any listener (see §5 on 47 CFR 97.113).
 
 Notes: this public copy omits some internal working notes; references to `_research-hw-and-test.md` and
 `packets/...` point to those and are not included. Claims are marked confirmed (with primary-source links) or

@@ -171,3 +171,61 @@ def sync_delta(preset, hops, trials=2000, seed=5):
         t = nonce_sync(path, clock, b, 0.0)
         out.append(b.delta(clock.at(t)))
     return np.array(out)
+
+
+# ---------------------------------------------------------------- OPCODES-V0: brownout tier vs normal-tier ASCII
+BROWNOUT_INTENT = ("Qb", "Pt")          # "battery?" + "I need a time sync": one Golay word, or one short text
+
+
+def _intent_text():
+    from . import opcodes as oc
+    return oc.encode([(n,) for n in BROWNOUT_INTENT])
+
+
+def brownout_delivery(loss, reps, kind, trials=100_000, seed=11, burst=5, gap=1, preset="LONG_FAST",
+                      carriers=range(0, 151)):
+    """Stock firmware (a packet arrives whole or not at all), one hop. The intent is sent `reps` times, one copy
+    every `gap` packet slots: as a 3 B Golay word riding in packets that are sent anyway (its marginal airtime averaged
+    over carrier payloads `carriers` B after the 33 B assembly fields, since ToA moves in whole symbols), or as its
+    own normal-tier text message. Both see the same
+    packet losses, so they deliver alike; the difference is airtime. Returns delivery probabilities and airtime per
+    intent (s)."""
+    from . import opcodes as oc
+    ok = ch.delivered_matrix(reps * gap, 1, loss, kind, trials, seed, burst)[:, ::gap]
+    p = float(ok.any(axis=1).mean())
+    extra = np.mean([ch.airtime(ch.data_frame(c) + 3, preset) - ch.airtime(ch.data_frame(c), preset)
+                     for c in carriers])
+    text = _intent_text()
+    return {
+        "loss": loss, "reps": reps, "kind": kind, "gap": gap, "brownout": p, "ascii": p,
+        "analytic_independent": 1 - loss ** reps,
+        "brownout_airtime": reps * float(extra),
+        "brownout_alone_airtime": reps * ch.airtime(ch.MESH_HEADER + ch.PROTO_OVH + 3, preset),
+        "ascii_airtime": reps * ch.airtime(oc.text_frame_bytes(text), preset),
+        "ascii_chars": len(text),
+    }
+
+
+def brownout_ber(ber, reps, trials=100_000, seed=12):
+    """Custom firmware that keeps CRC-failed frames (the brownout regime: sync held, payload bits damaged), iid bit
+    errors at `ber`. Brownout: the first copy that Golay-decodes to an assigned word is taken (it may be a
+    miscorrection at >= 5 errors). ASCII: a copy counts only if all its bits are right (its CRC-16 drops the rest).
+    Returns P(correct intent) for each and the brownout wrong-delivery rate."""
+    from . import opcodes as oc
+    rng = np.random.default_rng(seed)
+    word = int.from_bytes(oc.brownout_word(*BROWNOUT_INTENT), "big")
+    want = (0, list(BROWNOUT_INTENT))
+    flips = rng.random((trials, reps, 24)) < ber
+    masks = (flips * (1 << np.arange(24))).sum(axis=2)
+    good = wrong = 0
+    for row in masks:
+        for m in row:
+            r = oc.brownout_read((word ^ int(m)).to_bytes(3, "big"))
+            if r is not None:
+                good += r[:2] == want
+                wrong += r[:2] != want
+                break
+    nbits = 8 * len(_intent_text())
+    ascii_ok = (rng.binomial(nbits, ber, (trials, reps)) == 0).any(axis=1).mean()
+    return {"ber": ber, "reps": reps, "brownout": good / trials, "brownout_wrong": wrong / trials,
+            "ascii": float(ascii_ok), "ascii_bits": nbits}

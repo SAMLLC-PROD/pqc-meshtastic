@@ -1,6 +1,6 @@
 # SIM-V0-REPORT: host simulation of split-path PQ authentication
 
-Generated 2026-12-10 by `sim/report.py` (`.venv/bin/python -m sim.report`, 27 s). Design under test: `research/split/SUMMARY.md`, S1–S4, DECISIONS D1–D7. Paper numbers come from `tools/split.py` and `tools/airtime.py`, imported, not copied.
+Generated 2026-12-10 by `sim/report.py` (`.venv/bin/python -m sim.report`, 36 s). Design under test: `research/split/SUMMARY.md`, S1–S4, DECISIONS D1–D7. Paper numbers come from `tools/split.py` and `tools/airtime.py`, imported, not copied.
 
 **ML-DSA-87 backend: pqcrypto ml_dsa_87 (real ML-DSA-87).** Public key 2,592 B, signature 4,627 B (checked in the tests). Everything else (SHA-384, HMAC-SHA-384, Reed-Solomon, time bound, channel) is implemented in `sim/`. Every number below is simulated or computed. Nothing was measured on radios.
 
@@ -11,6 +11,7 @@ Generated 2026-12-10 by `sim/report.py` (`.venv/bin/python -m sim.report`, 27 s)
 - **Airtime share matches.** One RS-coded anchor (n = 33) costs 69.8 s of LONG_FAST per hop per 24 h epoch, 0.081% of the channel (paper: 69.8 s, 0.08%). Each flooding hop adds the same again (§4).
 - **Attacks: 22/22 scenario rows behave as the design says; forged anchors or packets accepted: 0.** Forged pieces cause denial only, and only beyond the RS limit (§5). A clock pushed back by mesh time, a GNSS jump, a slow GNSS drag, or a forged or delayed sync reply is rejected. The contrast rows show that a receiver taking stock `FromNet` time does accept a forgery.
 - **Two gaps the simulation found (§2).** (a) d sized with δ = 1 s leaves LONG_FAST at 2 hops a cap of 1.8 s, narrower than the bound a LONG_FAST nonce sync can deliver, so that receiver verifies nothing (it fails closed). Sizing d with δ ≈ 5 s fixes it at the cost of one interval. (b) The nonce sync's δ0 is its round-trip time. On LONG_FAST one hop that is 1.8 s median (2.1 s max), inside the 7.8 s cap that d = 6 leaves. Over 3 hops it is 30 s median, above the cap, so a receiver 3 hops from the hub cannot use d = 6 with a mesh-only sync. It needs a 1-hop time source (a neighbour or GNSS), or a larger d. S2 counts the round-trip time in δ, but its d = 6 recommendation assumes δ ≤ 1 s.
+- **Opcodes (§7).** On stock firmware a 5-bit brownout opcode and the same intent as ASCII text are lost together, packet by packet, so they deliver alike; the brownout word costs 22 ms of LONG_FAST per copy riding in traffic against 518 ms for a text packet. Under bursty loss, 3 copies in back-to-back packets deliver 0.810 at 30% loss; spaced 10 packets apart, 0.969. Golay only helps on firmware that keeps CRC-failed frames.
 
 ## 1. What is simulated
 
@@ -249,14 +250,65 @@ Reading it: *inject* is recovered up to e = 11 = n − k (Gao corrects ⌊(m −
 | Replay | dropped (S1 §3.3) | duplicate in window, unsafe after disclosure, stale anchor refused | yes |
 | Nonce sync gives a usable δ | "δ ≈ round-trip"; d = 6 assumes δ ≤ 1 s | 1 hop LONG_FAST: 1.8 s; 3 hops: 30 s > cap | **partly**: needs a 1-hop source |
 
-## 7. Limits
+## 7. Opcodes: brownout tier vs normal-tier ASCII (OPCODES-V0)
+
+Spec: `research/OPCODES-V0.md`; code: `sim/opcodes.py`. The intent is "battery?" + "I need a time sync" (`Qb Pt`): one brownout word (2 × 5-bit codes + 2-bit sequence, Golay(24,12), 3 B) or the normal-tier text `0:Qb Pt.BC7E` (12 characters, 36 B frame). One hop; a copy is sent R times, one every `gap` packet slots. GE = Gilbert-Elliott, mean burst 5 packets.
+
+### 7.1 Stock firmware: per-packet loss
+
+A packet arrives whole or is dropped at the CRC (S4 §3), so the Golay word and the text are lost with the packet that carries them: delivery is the same for both, P(at least one of R copies arrives). The independent-loss formula is 1 − loss^R.
+
+| loss | kind | gap | R = 1 | R = 2 | R = 3 | R = 5 | R = 8 |
+|---|---|---|---|---|---|---|---|
+| 0.1 | bernoulli | 1 | 0.9014 (0.9000) | 0.9899 (0.9900) | 0.9991 (0.9990) | 1.0000 (1.0000) | 1.0000 (1.0000) |
+| 0.3 | bernoulli | 1 | 0.7021 (0.7000) | 0.9113 (0.9100) | 0.9726 (0.9730) | 0.9976 (0.9976) | 0.9999 (0.9999) |
+| 0.5 | bernoulli | 1 | 0.5004 (0.5000) | 0.7499 (0.7500) | 0.8743 (0.8750) | 0.9691 (0.9688) | 0.9959 (0.9961) |
+| 0.7 | bernoulli | 1 | 0.2995 (0.3000) | 0.5099 (0.5100) | 0.6569 (0.6570) | 0.8312 (0.8319) | 0.9418 (0.9424) |
+| 0.1 | ge | 1 | 0.9008 | 0.9204 | 0.9359 | 0.9581 | 0.9785 |
+| 0.1 | ge | 10 | 0.9008 | 0.9830 | 0.9971 | 0.9999 | 1.0000 |
+| 0.3 | ge | 1 | 0.7008 | 0.7600 | 0.8097 | 0.8785 | 0.9378 |
+| 0.3 | ge | 10 | 0.7008 | 0.9042 | 0.9687 | 0.9969 | 0.9999 |
+| 0.5 | ge | 1 | 0.5005 | 0.6002 | 0.6803 | 0.7945 | 0.8955 |
+| 0.5 | ge | 10 | 0.5005 | 0.7486 | 0.8740 | 0.9683 | 0.9958 |
+| 0.7 | ge | 1 | 0.2998 | 0.4402 | 0.5518 | 0.7158 | 0.8536 |
+| 0.7 | ge | 10 | 0.2998 | 0.5128 | 0.6563 | 0.8329 | 0.9422 |
+
+Airtime per copy (independent of loss):
+
+| Preset | brownout word riding in a packet already sent (+3 B, mean over 0–150 B payloads) | brownout word alone (27 B frame) | normal-tier text (own packet) |
+|---|---|---|---|
+| LONG_FAST | 22.2 ms | 436.2 ms | 518.1 ms |
+| SHORT_TURBO | 1.1 ms | 18.8 ms | 21.3 ms |
+
+Reading it: repetition buys the brownout tier only if the copies are spread wider than a fade. Back-to-back copies inside a GE burst are lost together and fall well short of 1 − loss^R; spaced 10 packets apart they reach the independent figure. Riding in traffic is about 20 times cheaper than a text packet per copy, but needs traffic to ride on. When the link carries none, a 27 B brownout frame is still cheaper than the text, by the 9 characters of framing and opcode text.
+
+### 7.2 Custom firmware that keeps CRC-failed frames: bit errors
+
+The brownout regime proper: sync held, payload bits damaged, iid at bit error rate BER (an assumption; LoRa errors come in symbol-sized bursts, so a real design interleaves). Brownout: the first copy that Golay-decodes to an assigned word is taken. Text: a copy counts only if every bit is right (its CRC-16 drops it otherwise). 100,000 trials.
+
+| BER | R | brownout correct | brownout wrong (miscorrected) | text correct |
+|---|---|---|---|---|
+| 0.001 | 1 | 1.00000 | 0.00000 | 0.90724 |
+| 0.001 | 3 | 1.00000 | 0.00000 | 0.99919 |
+| 0.01 | 1 | 0.99995 | 0.00000 | 0.38206 |
+| 0.01 | 3 | 1.00000 | 0.00000 | 0.76162 |
+| 0.03 | 1 | 0.99474 | 0.00031 | 0.05403 |
+| 0.03 | 3 | 0.99970 | 0.00030 | 0.15183 |
+| 0.05 | 1 | 0.97061 | 0.00261 | 0.00780 |
+| 0.05 | 3 | 0.99701 | 0.00296 | 0.02164 |
+| 0.1 | 1 | 0.78638 | 0.03461 | 0.00009 |
+| 0.1 | 3 | 0.95289 | 0.04142 | 0.00018 |
+
+Reading it: Golay(24,12) keeps the word through BER 1e-2 where a 96-bit text gets through less than half the time. From about 3% BER the decoder starts to accept wrong words (≥ 5 errors in 24 bits). That is why the brownout set holds only requests and status: a wrong word can cause a spurious reply, never an action. Requiring two copies to agree trades delivery for a lower wrong rate (not simulated here). On stock firmware this table does not apply: the frame never reaches the application.
+
+## 8. Limits
 
 - The channel is an idle line of nodes. No collisions, no contention from other traffic, no SNR-weighted contention window. Real L under load is larger: measure it on the bench (SUMMARY prototype step 2).
 - Loss is per packet, not per bit. Stock firmware drops CRC failures (S4 §3), so that is the right granularity. The GE parameters are guesses until pack 06 / T1 measure loss correlation.
 - The KEM handshake is not run. The nonce sync takes its 48 B session key as given.
 - ML-DSA-87 is real (pqcrypto ml_dsa_87 (real ML-DSA-87)). Its timing on an nRF52840 is not simulated.
 
-## 8. Reproduce
+## 9. Reproduce
 
 ```
 python3 -m venv .venv && .venv/bin/pip install -r sim/requirements.txt
